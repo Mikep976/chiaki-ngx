@@ -50,6 +50,7 @@ extern "C" {
 #include <QQuickGraphicsDevice>
 #include <QTimer>
 #include <QWaitCondition>
+#include "schedulingboost.h"
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QtGlobal>
@@ -330,6 +331,7 @@ public:
 protected:
     void run() override
     {
+        SchedulingBoost::boostCurrentThread();
         std::unique_lock<std::mutex> lock(mutex);
         while (!stopping) {
             if (!armed) {
@@ -428,6 +430,7 @@ public:
 protected:
     void run() override
     {
+        SchedulingBoost::boostCurrentThread();
         std::unique_lock<std::mutex> lock(mutex);
         while (!stopping) {
             if (!armed) {
@@ -543,6 +546,7 @@ public:
 protected:
     void run() override
     {
+        SchedulingBoost::boostCurrentThread();
         for (;;) {
             DeferredSwapTask task;
             {
@@ -6631,6 +6635,7 @@ void QmlMainWindow::handleVulkanRendererFallback(const QString &title, const QSt
 void QmlMainWindow::render()
 {
     Q_ASSERT(QThread::currentThread() == render_thread);
+    SchedulingBoost::boostCurrentThread();
     if (vulkan_device_lost.loadAcquire() != 0) {
         QMutexLocker locker(&render_schedule_mutex);
         render_scheduled = false;

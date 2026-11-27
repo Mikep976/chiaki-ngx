@@ -18,6 +18,7 @@ int main(int argc, char *argv[]) { return real_main(argc, argv); }
 #include <host.h>
 #include <controllermanager.h>
 #include <discoverymanager.h>
+#include <schedulingboost.h>
 #include <qmlmainwindow.h>
 #include <QApplication>
 #include <QtTypes>
@@ -128,6 +129,7 @@ int real_main(int argc, char *argv[])
 		fprintf(stderr, "Chiaki lib init failed: %s\n", chiaki_error_string(err));
 		return 1;
 	}
+	SchedulingBoost::initProcess();
 
     SDL_SetHint(SDL_HINT_APP_NAME, "chiaki-ng");
 
