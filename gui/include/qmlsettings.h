@@ -100,6 +100,9 @@ class QmlSettings : public QObject
 	Q_PROPERTY(int placeboPlaneDownscaler READ placeboPlaneDownscaler WRITE setPlaceboPlaneDownscaler NOTIFY placeboPlaneDownscalerChanged)
 	Q_PROPERTY(int placeboFrameMixer READ placeboFrameMixer WRITE setPlaceboFrameMixer NOTIFY placeboFrameMixerChanged)
 	Q_PROPERTY(bool directFrameMapping READ directFrameMapping WRITE setDirectFrameMapping NOTIFY directFrameMappingChanged)
+	Q_PROPERTY(int frameGenMode READ frameGenMode WRITE setFrameGenMode NOTIFY frameGenModeChanged)
+	Q_PROPERTY(int frameGenQuality READ frameGenQuality WRITE setFrameGenQuality NOTIFY frameGenQualityChanged)
+	Q_PROPERTY(bool frameGenDebugView READ frameGenDebugView WRITE setFrameGenDebugView NOTIFY frameGenDebugViewChanged)
 	Q_PROPERTY(bool placeboDeinterlaceEnabled READ placeboDeinterlaceEnabled WRITE setPlaceboDeinterlaceEnabled NOTIFY placeboDeinterlaceEnabledChanged)
 	Q_PROPERTY(int placeboDeinterlacePreset READ placeboDeinterlacePreset WRITE setPlaceboDeinterlacePreset NOTIFY placeboDeinterlacePresetChanged)
 	Q_PROPERTY(int placeboDeinterlaceAlgorithm READ placeboDeinterlaceAlgorithm WRITE setPlaceboDeinterlaceAlgorithm NOTIFY placeboDeinterlaceAlgorithmChanged)
@@ -347,6 +350,12 @@ public:
     int placeboFrameMixer() const;
     bool directFrameMapping() const;
     void setDirectFrameMapping(bool enabled);
+    int frameGenMode() const;
+    void setFrameGenMode(int mode);
+    int frameGenQuality() const;
+    void setFrameGenQuality(int quality);
+    bool frameGenDebugView() const;
+    void setFrameGenDebugView(bool enabled);
     void setPlaceboFrameMixer(int mixer);
 
     bool placeboDeinterlaceEnabled() const;
@@ -704,6 +713,9 @@ signals:
     void placeboPlaneDownscalerChanged();
     void placeboFrameMixerChanged();
     void directFrameMappingChanged();
+    void frameGenModeChanged();
+    void frameGenQualityChanged();
+    void frameGenDebugViewChanged();
     void placeboDeinterlaceEnabledChanged();
     void placeboDeinterlacePresetChanged();
     void placeboDeinterlaceAlgorithmChanged();

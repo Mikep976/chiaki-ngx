@@ -983,7 +983,7 @@ DialogView {
                     C.ComboBox {
                         Layout.preferredWidth: 400
                         model: [qsTr("None"), qsTr("Oversample"), qsTr("Hermite"), qsTr("Linear"), qsTr("Cubic")]
-                        enabled: !Chiaki.settings.directFrameMapping
+                        enabled: !Chiaki.settings.directFrameMapping && Chiaki.settings.frameGenMode === 0
                         currentIndex: Chiaki.settings.directFrameMapping ? 0 : Chiaki.settings.placeboFrameMixer
                         onActivated: index => Chiaki.settings.placeboFrameMixer = index
                     }
@@ -991,6 +991,67 @@ DialogView {
                     Label {
                         Layout.alignment: Qt.AlignRight
                         text: qsTr("(None)")
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("Frame Generation:")
+                    }
+
+                    C.ComboBox {
+                        Layout.preferredWidth: 400
+                        model: [qsTr("Off"), qsTr("2x (30→60, 60→120)"), qsTr("Match Display Refresh")]
+                        currentIndex: Chiaki.settings.frameGenMode
+                        onActivated: (index) => {
+                            if (index === Chiaki.settings.frameGenMode)
+                                return;
+                            Chiaki.settings.frameGenMode = index;
+                            if (Chiaki.settings.restartApplication())
+                                Qt.quit();
+                        }
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 500
+                        ToolTip.text: qsTr("Generates in-between frames from motion between real frames, for displays faster than the stream.\n2x adds half a stream frame of delay (8 ms at 60 fps, 17 ms at 30 fps). Match Display Refresh fills every refresh and adds a full frame.\nInput latency is not reduced; only motion gets smoother. Uses the frame queue.")
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("(Off)")
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("Frame Gen Quality:")
+                    }
+
+                    C.ComboBox {
+                        Layout.preferredWidth: 400
+                        model: [qsTr("Performance (handheld / battery)"), qsTr("Balanced"), qsTr("Quality (desktop GPU)")]
+                        enabled: Chiaki.settings.frameGenMode !== 0
+                        currentIndex: Chiaki.settings.frameGenQuality
+                        onActivated: index => Chiaki.settings.frameGenQuality = index
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("(Balanced)")
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("Show Motion Vectors:")
+                    }
+
+                    C.CheckBox {
+                        enabled: Chiaki.settings.frameGenMode !== 0
+                        checked: Chiaki.settings.frameGenDebugView
+                        onToggled: Chiaki.settings.frameGenDebugView = checked
+                        text: qsTr("Debug view for generated frames")
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("(Off)")
                     }
 
                     Label {

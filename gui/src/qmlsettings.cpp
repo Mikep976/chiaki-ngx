@@ -989,6 +989,45 @@ void QmlSettings::setDirectFrameMapping(bool enabled)
     emit directFrameMappingChanged();
 }
 
+int QmlSettings::frameGenMode() const
+{
+    return static_cast<int>(settings->GetFrameGenMode());
+}
+
+void QmlSettings::setFrameGenMode(int mode)
+{
+    if (mode == frameGenMode())
+        return;
+    settings->SetFrameGenMode(static_cast<FrameGenMode>(mode));
+    emit frameGenModeChanged();
+}
+
+int QmlSettings::frameGenQuality() const
+{
+    return static_cast<int>(settings->GetFrameGenQuality());
+}
+
+void QmlSettings::setFrameGenQuality(int quality)
+{
+    if (quality == frameGenQuality())
+        return;
+    settings->SetFrameGenQuality(static_cast<FrameGenQuality>(quality));
+    emit frameGenQualityChanged();
+}
+
+bool QmlSettings::frameGenDebugView() const
+{
+    return settings->GetFrameGenDebugView();
+}
+
+void QmlSettings::setFrameGenDebugView(bool enabled)
+{
+    if (enabled == frameGenDebugView())
+        return;
+    settings->SetFrameGenDebugView(enabled);
+    emit frameGenDebugViewChanged();
+}
+
 void QmlSettings::setPlaceboFrameMixer(int mixer)
 {
     settings->SetPlaceboFrameMixer(static_cast<PlaceboFrameMixer>(mixer));
@@ -1970,6 +2009,9 @@ void QmlSettings::refreshAllKeys()
 void QmlSettings::refreshAllPlaceboKeys()
 {
     emit directFrameMappingChanged();
+    emit frameGenModeChanged();
+    emit frameGenQualityChanged();
+    emit frameGenDebugViewChanged();
     emit placeboUpscalerChanged();
     emit placeboPlaneUpscalerChanged();
     emit placeboDownscalerChanged();

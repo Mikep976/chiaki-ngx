@@ -380,6 +380,18 @@ Item {
 
                 Label {
                     Layout.alignment: Qt.AlignRight
+                    text: Chiaki.window.frameGenStatus
+                    font.pixelSize: 15
+                    font.bold: true
+                    color: "#a5d6a7"
+                    opacity: Chiaki.session && Chiaki.window.frameGenStatus.length > 0 ? 1 : 0
+                    visible: opacity > 0
+
+                    Behavior on opacity { NumberAnimation { duration: 250 } }
+                }
+
+                Label {
+                    Layout.alignment: Qt.AlignRight
                     id: statsPacketLossLabel
                     text: qsTr("packet loss")
                     font.pixelSize: 15

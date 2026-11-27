@@ -1,0 +1,57 @@
+name: chiaki-ngx checks
+
+on:
+  push:
+    branches:
+      - 'ngx/**'
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  framegen-check:
+    name: Frame generation accuracy (software Vulkan)
+    runs-on: ubuntu-24.04
+    env:
+      libplacebo_tag: v7.351.0
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build pkg-config libvulkan-dev mesa-vulkan-drivers \
+            glslang-dev python3-jinja2 python3-markupsafe liblcms2-dev
+
+      - name: Build libplacebo
+        run: |
+          git clone --depth 1 --branch "$libplacebo_tag" --recurse-submodules --shallow-submodules \
+            https://github.com/haasn/libplacebo.git
+          cd libplacebo
+          # Python 3.13 compatibility for the Vulkan utils generator
+          sed -i 's/registry = VkXML(ET.parse(xmlfile))/registry = VkXML(ET.parse(xmlfile).getroot())/' src/vulkan/utils_gen.py
+          meson setup build --prefix=/usr/local -Dvulkan=enabled -Dglslang=enabled -Dshaderc=disabled \
+            -Dopengl=disabled -Dd3d11=disabled -Ddemos=false -Dtests=false
+          ninja -C build
+          sudo ninja -C build install
+          sudo ldconfig
+
+      - name: Build framegen-check
+        run: |
+          gcc -O2 -std=c11 -Wall -Wextra -Werror -Wno-missing-field-initializers -D_GNU_SOURCE \
+            -Igui/include $(pkg-config --cflags libplacebo) \
+            gui/src/framegen.c tools/framegen-check/framegen_check.c \
+            -o framegen_check $(pkg-config --libs libplacebo) -lm
+
+      - name: RGB sources
+        run: ./framegen_check
+
+      - name: Decoded-stream sources (YCbCr 4:2:0)
+        run: ./framegen_check --yuv
+
+      - name: Odd resolution
+        run: ./framegen_check 854 480 --yuv

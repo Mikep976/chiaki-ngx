@@ -2678,6 +2678,7 @@ QmlMainWindow::~QmlMainWindow()
     }
     pl_cache_destroy(&placebo_cache);
     pl_queue_destroy(&placebo_queue);
+    chiaki_framegen_destroy(&framegen);
     pl_renderer_destroy(&placebo_renderer);
     // User shader hooks hold a reference to the GPU (their descriptors destroy
     // buffers/textures via p->gpu), so they must be released before the GPU is.
@@ -2961,6 +2962,11 @@ const struct pl_filter_config *QmlMainWindow::effectiveFrameMixerConfig(const st
     if (bypass_frame_queue)
         return nullptr;
     Q_UNUSED(render_params);
+    // Frame generation needs the queue to hand over the real frames on both
+    // sides of each vsync and to pace rendering at the display refresh, which
+    // is what a radius-1 mixer asks of it. The frames are never blended.
+    if (framegen_mode != FrameGenMode::Off)
+        return pl_find_filter_config("linear", PL_FILTER_FRAME_MIXING);
 
     switch (video_preset) {
     case VideoPreset::Fast:
@@ -2987,6 +2993,8 @@ bool QmlMainWindow::configuredFrameMixerEnabledForScheduling() const
 {
     if (bypass_frame_queue)
         return false;
+    if (framegen_mode != FrameGenMode::Off)
+        return true;
     switch (video_preset) {
     case VideoPreset::Fast:
         return frame_mixer_config(settings) != nullptr;
@@ -3001,6 +3009,170 @@ bool QmlMainWindow::configuredFrameMixerEnabledForScheduling() const
     }
 
     return frame_mixer_config(settings) != nullptr;
+}
+
+bool QmlMainWindow::frameGenEngaged(double refresh_interval_s, double source_interval_s) const
+{
+    if (framegen_mode == FrameGenMode::Off || source_interval_s <= 0.0 || refresh_interval_s <= 0.0)
+        return false;
+    // Nothing to generate unless the display refreshes clearly faster than
+    // the stream delivers (a 60 fps stream on a 60 Hz panel gains nothing).
+    return refresh_interval_s <= source_interval_s * 0.75;
+}
+
+double QmlMainWindow::frameGenQueueDelay(double refresh_interval_s, double source_interval_s) const
+{
+    // The queue targets "now + one vsync". To show the frame halfway to the
+    // next real frame, that frame must already be here: run half a source
+    // frame behind in 2x mode, a whole one when filling every refresh. The
+    // vsync term cancels the look-ahead, so the latency added to real frames
+    // is the structural part plus the jitter margin.
+    const double structural = framegen_mode == FrameGenMode::Double
+        ? source_interval_s * 0.5
+        : source_interval_s;
+    return structural + refresh_interval_s + framegen_margin_s;
+}
+
+bool QmlMainWindow::renderFrameGen(const struct pl_frame_mix &mix, const struct pl_frame &target,
+                                   const struct pl_render_params &params_in)
+{
+    struct pl_render_params params = params_in;
+    params.frame_mixer = nullptr; // real frames are shown as they are, never blended
+
+    int prev = -1;
+    int next = -1;
+    for (int i = 0; i < mix.num_frames; i++) {
+        if (mix.timestamps[i] <= 0.0f) {
+            prev = i;
+        } else {
+            next = i;
+            break;
+        }
+    }
+    if (prev < 0) {
+        framegen_real++;
+        return pl_render_image(placebo_renderer, mix.frames[next >= 0 ? next : 0], &target, &params);
+    }
+
+    // Source frames elapsed since the current real frame became due.
+    const double elapsed = -static_cast<double>(mix.timestamps[prev]);
+    const bool want_generated = framegen_engaged_now &&
+        (framegen_mode == FrameGenMode::Double ? elapsed >= 0.5 : elapsed >= 0.02);
+
+    if (want_generated) {
+        framegen_window_needed++;
+        if (next < 0)
+            framegen_window_late++;
+    }
+    if (framegen_window_needed >= 120) {
+        // Self-tuning jitter margin: back off when real frames arrive too late
+        // for their generated frame, tighten while they are all on time.
+        const double late_ratio = static_cast<double>(framegen_window_late) / framegen_window_needed;
+        if (late_ratio > 0.03)
+            framegen_margin_s = qMin(framegen_margin_s + 0.001, 0.012);
+        else if (framegen_window_late == 0)
+            framegen_margin_s = qMax(framegen_margin_s - 0.0005, 0.001);
+        framegen_window_needed = 0;
+        framegen_window_late = 0;
+    }
+
+    if (!want_generated || next < 0) {
+        framegen_real++;
+        return pl_render_image(placebo_renderer, mix.frames[prev], &target, &params);
+    }
+
+    const double span = static_cast<double>(mix.timestamps[next] - mix.timestamps[prev]);
+    float t = framegen_mode == FrameGenMode::Double
+        ? 0.5f
+        : (span > 1e-4 ? static_cast<float>(elapsed / span) : 0.0f);
+    if (t >= 0.98f) {
+        framegen_real++;
+        return pl_render_image(placebo_renderer, mix.frames[next], &target, &params);
+    }
+
+    if (!framegen && !framegen_unsupported_logged) {
+        framegen = chiaki_framegen_create(placeboGpu(), placebo_log);
+        if (!framegen) {
+            framegen_unsupported_logged = true;
+            qCWarning(chiakiGui) << "Frame generation is not supported on this GPU; showing real frames only";
+        }
+    }
+    if (framegen) {
+        chiaki_framegen_set_params(framegen, &framegen_params);
+        struct pl_frame generated;
+        if (chiaki_framegen_interpolate(framegen,
+                                        mix.frames[prev], mix.signatures[prev],
+                                        mix.frames[next], mix.signatures[next],
+                                        t, &generated)) {
+            framegen_generated++;
+            return pl_render_image(placebo_renderer, &generated, &target, &params);
+        }
+    }
+    framegen_real++;
+    return pl_render_image(placebo_renderer, mix.frames[prev], &target, &params);
+}
+
+void QmlMainWindow::updateFrameGenStatus(double refresh_interval_s, double source_interval_s)
+{
+    const qint64 now_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+    if (framegen_status_last_us > 0 && now_us - framegen_status_last_us < 500000)
+        return;
+    framegen_status_last_us = now_us;
+
+    if (settings) {
+        switch (settings->GetFrameGenQuality()) {
+        case FrameGenQuality::Performance: framegen_params.quality = CHIAKI_FRAMEGEN_QUALITY_PERFORMANCE; break;
+        case FrameGenQuality::Quality: framegen_params.quality = CHIAKI_FRAMEGEN_QUALITY_QUALITY; break;
+        case FrameGenQuality::Balanced:
+        default: framegen_params.quality = CHIAKI_FRAMEGEN_QUALITY_BALANCED; break;
+        }
+        framegen_params.debug_view = settings->GetFrameGenDebugView();
+    }
+
+    const double refresh_hz = refresh_interval_s > 0.0 ? 1.0 / refresh_interval_s : 0.0;
+    const double source_fps = source_interval_s > 0.0 ? 1.0 / source_interval_s : 0.0;
+    QString status;
+    if (bypass_frame_queue) {
+        status = tr("Frame gen: restart to enable");
+    } else if (!framegen_engaged_now) {
+        status = tr("Frame gen: idle (%1 Hz display, %2 fps stream)")
+            .arg(qRound(refresh_hz)).arg(qRound(source_fps));
+    } else if (framegen_unsupported_logged) {
+        status = tr("Frame gen: unsupported on this GPU");
+    } else {
+        const quint64 gen = framegen_generated - framegen_generated_reported;
+        const quint64 real = framegen_real - framegen_real_reported;
+        const int share = (gen + real) > 0 ? static_cast<int>((100 * gen) / (gen + real)) : 0;
+        const double gpu_ms = chiaki_framegen_gpu_ms(framegen);
+        const QString multiplier = framegen_mode == FrameGenMode::Double
+            ? QStringLiteral("2x")
+            : QStringLiteral("%1x").arg(qMax(2, qRound(source_interval_s / refresh_interval_s)));
+        const double added_ms = (framegen_delay_s_last - refresh_interval_s) * 1000.0;
+        status = tr("Frame gen %1 | +%2 ms | GPU %3 | %4% generated")
+            .arg(multiplier)
+            .arg(added_ms, 0, 'f', 1)
+            .arg(gpu_ms >= 0.0 ? QStringLiteral("%1 ms").arg(gpu_ms, 0, 'f', 2) : QStringLiteral("n/a"))
+            .arg(share);
+    }
+    framegen_generated_reported = framegen_generated;
+    framegen_real_reported = framegen_real;
+
+    bool changed = false;
+    {
+        QMutexLocker locker(&framegen_status_mutex);
+        if (framegen_status != status) {
+            framegen_status = status;
+            changed = true;
+        }
+    }
+    if (changed)
+        emit frameGenStatusChanged();
+}
+
+QString QmlMainWindow::frameGenStatus() const
+{
+    QMutexLocker locker(&framegen_status_mutex);
+    return framegen_status;
 }
 
 void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us)
@@ -4834,7 +5006,13 @@ void QmlMainWindow::doneOpenGLContextCurrent()
 
 void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
 {
-    bypass_frame_queue = settings->GetDirectFrameMapping();
+    framegen_mode = settings->GetFrameGenMode();
+    // Frame generation needs the next real frame before it can show the one
+    // in between, so it always runs on the frame queue.
+    bypass_frame_queue = settings->GetDirectFrameMapping() && framegen_mode == FrameGenMode::Off;
+    if (framegen_mode != FrameGenMode::Off)
+        qCInfo(chiakiGui) << "Frame generation enabled, mode" << static_cast<int>(framegen_mode)
+                          << "quality" << static_cast<int>(settings->GetFrameGenQuality());
     render_backend = settings->GetRenderBackend();
     setSurfaceType(render_backend == RenderBackend::Vulkan ? QWindow::VulkanSurface : QWindow::OpenGLSurface);
     qparams = {};
@@ -6766,11 +6944,23 @@ void QmlMainWindow::render()
     };
     qparams.timeout = 0;
     schedule_frame_mixer_active.storeRelaxed(mixer_active ? 1 : 0);
-    qparams.interpolation_threshold = mixer_active ? 0.01 : 0.0;
+    const double framegen_source_interval_s = stream_interval_s > 0.0
+        ? stream_interval_s
+        : source_frame_interval_ms / 1000.0;
+    const bool framegen_engaged = !bypass_frame_queue &&
+        frameGenEngaged(refresh_interval_s, framegen_source_interval_s);
+    const double framegen_delay_s = framegen_engaged
+        ? frameGenQueueDelay(refresh_interval_s, framegen_source_interval_s)
+        : 0.0;
+    framegen_engaged_now = framegen_engaged;
+    framegen_delay_s_last = framegen_delay_s;
+    // With frame generation the queue must hand over every frame, even when
+    // the display and stream rates are close, so never let it skip mixing.
+    qparams.interpolation_threshold = framegen_engaged ? 0.0 : (mixer_active ? 0.01 : 0.0);
     qparams.radius = pl_frame_mix_radius(&params);
     qparams.vsync_duration = vsync_duration;
     qparams.pts = playback_started
-        ? (double)(ts_pre_update - ts_start) / 1000000.0 + vsync_duration - kPtsStaleMarginS
+        ? (double)(ts_pre_update - ts_start) / 1000000.0 + vsync_duration - kPtsStaleMarginS - framegen_delay_s
         : 0.0;
     const int depth_limit = effectiveQueueDepthLimit();
     enum pl_queue_status queue_status;
@@ -6895,7 +7085,7 @@ void QmlMainWindow::render()
                 // new one rather than the target worked out before it
                 const uint64_t ts_refresh = chiaki_time_now_monotonic_us();
                 qparams.pts = playback_started && ts_refresh > ts_start
-                    ? (double)(ts_refresh - ts_start) / 1000000.0 + vsync_duration - kPtsStaleMarginS
+                    ? (double)(ts_refresh - ts_start) / 1000000.0 + vsync_duration - kPtsStaleMarginS - framegen_delay_s
                     : 0.0;
                 queue_status = pl_queue_update(placebo_queue, &frame_mix, &qparams);
                 queue_depth_cached.storeRelease(pl_queue_num_frames(placebo_queue));
@@ -7614,9 +7804,16 @@ void QmlMainWindow::render()
         logLatencyStats("render_prep", render_call_begin_us - render_entry_us_local);
     if (render_call_begin_us >= render_setup_begin_us)
         logRenderSetupStats(render_call_begin_us, render_call_begin_us - render_setup_begin_us);
-    if (!(bypass_frame_queue
-        ? pl_render_image(placebo_renderer, &direct_render_frame, &target_frame, &params)
-        : pl_render_image_mix(placebo_renderer, &frame_mix, &target_frame, &params)))
+    bool render_ok;
+    if (bypass_frame_queue)
+        render_ok = pl_render_image(placebo_renderer, &direct_render_frame, &target_frame, &params);
+    else if (framegen_mode != FrameGenMode::Off && frame_mix.num_frames > 0)
+        render_ok = renderFrameGen(frame_mix, target_frame, params);
+    else
+        render_ok = pl_render_image_mix(placebo_renderer, &frame_mix, &target_frame, &params);
+    if (framegen_mode != FrameGenMode::Off)
+        updateFrameGenStatus(refresh_interval_s, framegen_source_interval_s);
+    if (!render_ok)
     {
         qCWarning(chiakiGui) << "Failed to render Placebo frame!";
         close_started_frame(false);

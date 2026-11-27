@@ -73,6 +73,23 @@ enum class RenderBackend {
 	OpenGL
 };
 
+// Frame generation (chiaki-ngx)
+enum class FrameGenMode {
+	Off,
+	// One generated frame between each pair of real frames (30->60, 60->120).
+	// Adds half a source frame of delay.
+	Double,
+	// Generate as many frames as the display refresh allows (e.g. 30->120).
+	// Adds one source frame of delay.
+	MatchDisplay
+};
+
+enum class FrameGenQuality {
+	Performance,
+	Balanced,
+	Quality
+};
+
 enum class WindowType {
 	SelectedResolution,
 	CustomResolution,
@@ -519,6 +536,21 @@ class Settings : public QObject
 
 		PlaceboFrameMixer GetPlaceboFrameMixer() const;
 		bool GetDirectFrameMapping() const { return settings.value("settings/direct_frame_mapping", true).toBool(); }
+
+		FrameGenMode GetFrameGenMode() const
+		{
+			const int v = settings.value("settings/framegen_mode", 0).toInt();
+			return (v >= 0 && v <= static_cast<int>(FrameGenMode::MatchDisplay)) ? static_cast<FrameGenMode>(v) : FrameGenMode::Off;
+		}
+		void SetFrameGenMode(FrameGenMode mode) { settings.setValue("settings/framegen_mode", static_cast<int>(mode)); }
+		FrameGenQuality GetFrameGenQuality() const
+		{
+			const int v = settings.value("settings/framegen_quality", 1).toInt();
+			return (v >= 0 && v <= static_cast<int>(FrameGenQuality::Quality)) ? static_cast<FrameGenQuality>(v) : FrameGenQuality::Balanced;
+		}
+		void SetFrameGenQuality(FrameGenQuality quality) { settings.setValue("settings/framegen_quality", static_cast<int>(quality)); }
+		bool GetFrameGenDebugView() const { return settings.value("settings/framegen_debug_view", false).toBool(); }
+		void SetFrameGenDebugView(bool enabled) { settings.setValue("settings/framegen_debug_view", enabled); }
 		void SetDirectFrameMapping(bool enabled) { settings.setValue("settings/direct_frame_mapping", enabled); }
 		void SetPlaceboFrameMixer(PlaceboFrameMixer frame_mixer);
 

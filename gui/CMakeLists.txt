@@ -96,7 +96,24 @@ target_include_directories(chiaki PRIVATE include)
 
 add_library(placebo-libav-impl src/libav_impl.c)
 target_link_libraries(placebo-libav-impl PkgConfig::LIBPLACEBO FFMPEG::avcodec FFMPEG::avutil FFMPEG::avformat)
-target_link_libraries(chiaki PkgConfig::LIBPLACEBO placebo-libav-impl)
+
+# Frame generation: plain C on libplacebo, kept separate so other frontends
+# (and the headless check) can use it.
+add_library(chiaki-framegen STATIC include/framegen.h src/framegen.c)
+target_include_directories(chiaki-framegen PUBLIC include)
+target_link_libraries(chiaki-framegen PUBLIC PkgConfig::LIBPLACEBO)
+if(NOT MSVC)
+	target_link_libraries(chiaki-framegen PUBLIC m)
+endif()
+
+target_link_libraries(chiaki PkgConfig::LIBPLACEBO placebo-libav-impl chiaki-framegen)
+
+option(CHIAKI_ENABLE_FRAMEGEN_CHECK "Build the headless frame generation check (needs a Vulkan device to run)" OFF)
+if(CHIAKI_ENABLE_FRAMEGEN_CHECK)
+	add_executable(framegen-check ${CMAKE_SOURCE_DIR}/tools/framegen-check/framegen_check.c)
+	target_link_libraries(framegen-check chiaki-framegen)
+	add_test(NAME framegen-check COMMAND framegen-check --yuv)
+endif()
 
 target_link_libraries(chiaki chiaki-lib)
 if(CHIAKI_ENABLE_CLI)

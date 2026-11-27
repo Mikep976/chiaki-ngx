@@ -2,6 +2,7 @@
 
 #include "streamsession.h"
 #include "settings.h"
+#include "framegen.h"
 
 #include <QMutex>
 #include <QAtomicInteger>
@@ -67,6 +68,7 @@ class QmlMainWindow : public QWindow
     Q_PROPERTY(int runtimeRendererBackend READ runtimeRendererBackend CONSTANT)
     Q_PROPERTY(double queueDepthAverage READ queueDepthAverage NOTIFY queueDepthAverageChanged)
     Q_PROPERTY(double pendingFrameAge READ pendingFrameAge NOTIFY pendingFrameAgeChanged)
+    Q_PROPERTY(QString frameGenStatus READ frameGenStatus NOTIFY frameGenStatusChanged)
 
 public:
     enum class UpdateRequestReason {
@@ -169,7 +171,11 @@ public slots:
 
     AVBufferRef *vulkanHwDeviceCtx();
 
+    // One-line frame generation summary for the stats overlay; empty when off.
+    QString frameGenStatus() const;
+
 signals:
+    void frameGenStatusChanged();
     void hasVideoChanged();
     void droppedFramesChanged();
     void keepVideoChanged();
@@ -437,6 +443,35 @@ private:
     QAtomicInteger<int> schedule_frame_mixer_active = 0;
     double source_frame_interval_ms = 16.6667;
     double stream_configured_frame_interval_ms = 16.6667;
+
+    // Frame generation (render thread only unless noted)
+    ChiakiFrameGen *framegen = nullptr;
+    FrameGenMode framegen_mode = FrameGenMode::Off;
+    bool framegen_unsupported_logged = false;
+    bool framegen_engaged_now = false;
+    ChiakiFrameGenParams framegen_params = { CHIAKI_FRAMEGEN_QUALITY_BALANCED, false };
+    quint64 framegen_generated_reported = 0;
+    quint64 framegen_real_reported = 0;
+    // Extra wait for network/decode jitter on top of the structural delay.
+    // Adapts: grows when generated frames had to be skipped because the next
+    // real frame was late, shrinks while every one arrives in time.
+    double framegen_margin_s = 0.003;
+    int framegen_window_needed = 0;
+    int framegen_window_late = 0;
+    quint64 framegen_generated = 0;
+    quint64 framegen_real = 0;
+    qint64 framegen_status_last_us = 0;
+    double framegen_delay_s_last = 0.0;
+    mutable QMutex framegen_status_mutex;
+    QString framegen_status; // guarded by framegen_status_mutex
+    // Whether generation applies for this display and stream rate.
+    bool frameGenEngaged(double refresh_interval_s, double source_interval_s) const;
+    // How far behind real time the queue must run so the next real frame has
+    // arrived when a generated frame is needed.
+    double frameGenQueueDelay(double refresh_interval_s, double source_interval_s) const;
+    bool renderFrameGen(const struct pl_frame_mix &mix, const struct pl_frame &target,
+                        const struct pl_render_params &params);
+    void updateFrameGenStatus(double refresh_interval_s, double source_interval_s);
     QAtomicInteger<qint64> last_schedule_update_us = 0;
     QAtomicInteger<qint64> last_render_dispatch_us = 0;
     QAtomicInteger<qint64> last_render_entry_us = 0;
